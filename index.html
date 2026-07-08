@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pylon iframe probe</title>
+<style>
+  body{font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:16px;color:#16202B;background:#fff}
+  h1{font-size:16px;margin:0 0 4px}
+  p.sub{margin:0 0 14px;color:#5B6672;font-size:12.5px}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  td,th{border:1px solid #E2E6EB;padding:6px 9px;text-align:left;vertical-align:top}
+  th{background:#F3F4F6;width:220px}
+  .ok{color:#1E7F4F;font-weight:600}.bad{color:#B3261E;font-weight:600}.warn{color:#9A6700;font-weight:600}
+  button{font:inherit;padding:6px 12px;border:1px solid #C9CFD6;border-radius:7px;background:#F3F4F6;cursor:pointer;margin:10px 8px 0 0}
+  pre{background:#F3F4F6;border:1px solid #E2E6EB;border-radius:7px;padding:10px;font-size:12px;overflow-x:auto;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<h1>Pylon Embedded Iframe probe</h1>
+<p class="sub">Milestone 0.1 — host this file on any HTTPS server (must NOT send <code>X-Frame-Options</code> or a restrictive <code>frame-ancestors</code>), register it as an Embedded Iframe app in Pylon with URL suffix <code>?issue={issue_id}&amp;account={account_id}</code>, open any ticket, and read the table. Run in <b>Chrome and Safari</b>. Click both test buttons, then "Copy results".</p>
+<table id="t"><tbody></tbody></table>
+<button id="popupBtn">Test popup (SSO pattern)</button>
+<button id="storageAccessBtn">Test requestStorageAccess()</button>
+<button id="copyBtn">Copy results as JSON</button>
+<pre id="out">Results appear here…</pre>
+<script>
+const R = {};
+const rows = [];
+function row(k, v, cls){ R[k]=v; rows.push([k, String(v), cls||""]); }
+
+// 1. Are we actually framed, and by whom?
+let framed = false, crossOrigin = false;
+try { framed = window.self !== window.top; } catch(e){ framed = true; }
+try { void window.top.location.href; } catch(e){ crossOrigin = true; }
+row("framed", framed, framed ? "ok" : "bad");
+row("cross_origin_parent", crossOrigin, crossOrigin ? "ok" : "warn");
+row("referrer", document.referrer || "(empty)");
+row("ancestor_origins", (location.ancestorOrigins && Array.from(location.ancestorOrigins).join(", ")) || "(unsupported)");
+
+// 2. Did Pylon's URL templating work?
+const q = new URLSearchParams(location.search);
+row("param_issue", q.get("issue") || "(missing — templating failed)", q.get("issue") ? "ok" : "bad");
+row("param_account", q.get("account") || "(missing)", q.get("account") ? "ok" : "warn");
+
+// 3. Storage in third-party context
+try { localStorage.setItem("__probe","1"); row("localStorage", localStorage.getItem("__probe")==="1" ? "writable" : "blocked", "ok"); localStorage.removeItem("__probe"); }
+catch(e){ row("localStorage", "BLOCKED: "+e.name, "bad"); }
+try { sessionStorage.setItem("__probe","1"); row("sessionStorage", "writable", "ok"); sessionStorage.removeItem("__probe"); }
+catch(e){ row("sessionStorage", "BLOCKED: "+e.name, "bad"); }
+document.cookie = "__probe=1; SameSite=None; Secure";
+row("cookie_write", document.cookie.includes("__probe") ? "writable" : "blocked (partitioned/ITP?)",
+    document.cookie.includes("__probe") ? "ok" : "warn");
+row("hasStorageAccess_api", typeof document.hasStorageAccess === "function");
+if (typeof document.hasStorageAccess === "function")
+  document.hasStorageAccess().then(v => { R.has_storage_access = v; render(); });
+
+// 4. Sandbox inference (an iframe can't read its own sandbox attr; infer by capability)
+row("origin", location.origin === "null" ? "null (SANDBOXED without allow-same-origin!)" : location.origin,
+    location.origin === "null" ? "bad" : "ok");
+
+// 5. Network from inside the frame (embedder CSP shouldn't apply, but verify)
+fetch(location.href, {method:"HEAD"}).then(r => { R.self_fetch = r.status; render(); })
+  .catch(e => { R.self_fetch = "FAILED: "+e.message; render(); });
+
+// 6. Popup test — must be user-initiated; this is the SSO login pattern
+document.getElementById("popupBtn").onclick = () => {
+  const w = window.open("about:blank", "probe_popup", "width=420,height=520");
+  if (w) { R.popup = "OPENED (SSO popup pattern viable)"; try { w.document.write("<p>popup ok — close me</p>"); } catch(e){} }
+  else   { R.popup = "BLOCKED (sandbox without allow-popups, or popup blocker)"; }
+  render();
+};
+
+// 7. Storage Access API request (Safari path) — also user-initiated
+document.getElementById("storageAccessBtn").onclick = async () => {
+  if (typeof document.requestStorageAccess !== "function") { R.request_storage_access = "(unsupported)"; render(); return; }
+  try { await document.requestStorageAccess(); R.request_storage_access = "GRANTED"; }
+  catch(e){ R.request_storage_access = "DENIED: "+e.name; }
+  render();
+};
+
+document.getElementById("copyBtn").onclick = () => {
+  R.user_agent = navigator.userAgent;
+  navigator.clipboard.writeText(JSON.stringify(R, null, 2)).then(()=>{ R.copied = true; render(); });
+};
+
+function render(){
+  const tb = document.querySelector("#t tbody");
+  tb.innerHTML = rows.map(([k,v,c]) => `<tr><th>${k}</th><td class="${c}">${v}</td></tr>`).join("");
+  document.getElementById("out").textContent = JSON.stringify(R, null, 2);
+}
+render();
+</script>
+</body>
+</html>
