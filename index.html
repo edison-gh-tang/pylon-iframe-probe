@@ -79,9 +79,22 @@ document.getElementById("storageAccessBtn").onclick = async () => {
   render();
 };
 
-document.getElementById("copyBtn").onclick = () => {
+document.getElementById("copyBtn").onclick = async () => {
   R.user_agent = navigator.userAgent;
-  navigator.clipboard.writeText(JSON.stringify(R, null, 2)).then(()=>{ R.copied = true; render(); });
+  const txt = JSON.stringify(R, null, 2);
+  try { await navigator.clipboard.writeText(txt); R.clipboard_api = "OK (async API)"; }
+  catch(e){
+    // cross-origin iframes need embedder-granted clipboard-write; fall back to execCommand
+    const ta = document.createElement("textarea");
+    ta.value = txt; document.body.appendChild(ta); ta.select();
+    R.clipboard_api = document.execCommand("copy") ? "OK (execCommand fallback)" : "BLOCKED both — select the text below and ⌘C";
+    ta.remove();
+  }
+  // also select the pre so manual ⌘C works regardless
+  const sel = getSelection(), range = document.createRange();
+  range.selectNodeContents(document.getElementById("out"));
+  sel.removeAllRanges(); sel.addRange(range);
+  render();
 };
 
 function render(){
